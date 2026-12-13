@@ -1,26 +1,31 @@
-# OpenHands kit for Docker Sandboxes
+# OpenHands Agent Canvas kit for Docker Sandboxes
 
-A [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) **`kind: sandbox`**
-kit that boots into [OpenHands](https://github.com/OpenHands/OpenHands) **Agent
-Canvas** (browser UI + agent-server) on port 8000. Self-contained agent,
-multi-provider via [LiteLLM](https://github.com/BerriAI/litellm).
+A [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) **`kind: sandbox`** kit
+that boots into [OpenHands](https://github.com/OpenHands/OpenHands) **Agent Canvas**
+(browser UI + agent-server) on port 8000. Self-contained agent with two switchable
+agents (built-in OpenHands + opencode ACP) and multiple model routes.
 
-| `LLM_MODEL` | Provider | Key |
+| Route | Default model | Key |
 |---|---|---|
-| `anthropic/claude-opus-4-8` (default) | Anthropic | `sbx secret set anthropic` |
-| `openai/gpt-4o` | OpenAI | `sbx secret set openai` |
-| `gemini/gemini-2.5-pro` | Gemini | `sbx secret set google` |
+| `llama-local` (default, both agents) | `openai/qwen4-local` @ `http://192.168.1.42:8080/v1` | placeholder (no key) |
+| `opencode-go` | `openai/subq-savant-1.4-free` | `sbx secret set opencode` |
+| `openrouter` | `openrouter/anthropic/claude-sonnet-4-5` | `sbx secret set openrouter` |
+| Anthropic / OpenAI / Gemini | as before | `sbx secret set <anthropic\|openai\|google>` |
 
 ## Quick start
 
 ```bash
 sbx login
-echo "$ANTHROPIC_API_KEY" | sbx secret set anthropic
-sbx run -p 8000 --kit docker.io/ajeetraina777/sbx-openhands-kits:latest openhands
+echo "$OPENCODE_API_KEY" | sbx secret set opencode
+sbx run -p 8000 --kit ./ openhands
 # open http://localhost:8000
+# if it doesn't connect, publish the port (name from `sbx ls`):
+#   sbx port publish <sandbox-name> 8000:8000
 ```
 
 No key enters the sandbox: it stays proxy-managed and the sbx proxy injects it on
-the wire. Switch providers in **Settings > LLM** or override `LLM_MODEL` on create.
+the wire. Switch agents/models in the Canvas UI, or override the `*_MODEL` /
+`*_PROFILE` env vars on create. Agent Canvas is pinned to 1.54.0 (agent-server/SDK
+1.69.0); opencode 2.4.5 runs as an ACP agent via an explicit `acp_command`.
 
-Source: https://github.com/ajeetraina/sbx-kits-openhands
+Source: https://github.com/gordon-git/docker-sbx-kit

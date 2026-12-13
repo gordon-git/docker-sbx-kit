@@ -1,21 +1,33 @@
-# OpenHands kit for Docker Sandboxes
+# OpenHands Agent Canvas kit for Docker Sandboxes
 
 A [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) **`kind: sandbox`**
 kit that boots straight into [OpenHands](https://github.com/OpenHands/OpenHands)
-**Agent Canvas**  the browser UI + agent-server on port 8000.
+**Agent Canvas** — the browser UI + agent-server — on port 8000.
 
 It's a self-contained agent: it owns its image, entrypoint, and credentials, so
 there's no base-agent coupling and no credential collision. One spec supports
-**Anthropic, OpenAI, and Gemini** via [LiteLLM](https://github.com/BerriAI/litellm).
+**two switchable agents** and **multiple model routes**:
+
+- **OpenHands agent** (built-in) and an **opencode ACP agent** (opencode 2.4.5),
+  selectable as agent profiles in the Canvas UI.
+- Model routes: local **llama-server** (default for both agents), **opencode Go**,
+  **OpenRouter**, plus Anthropic / OpenAI / Gemini.
+
+Your API key stays **proxy-managed** — the sbx proxy injects the real key on the
+wire (`Bearer` for opencode.ai / openrouter.ai, `x-api-key` for Anthropic,
+`x-goog-api-key` for Gemini), so it never enters the sandbox. An egress
+allow-list bounds outbound traffic.
 
 ## Architecture
 
 ![OpenHands sbx kit architecture](./assets/architecture.png)
 
-The sandbox runs on `docker/sandbox-templates:shell-docker`. Your API key stays
-**proxy-managed** — the sbx proxy injects the real key on the wire (`x-api-key`
-for Anthropic, `Bearer` for OpenAI, `x-goog-api-key` for Gemini), so it never
-enters the sandbox. An egress allow-list bounds outbound traffic.
+The sandbox runs on `docker/sandbox-templates:shell-docker`. Agent Canvas is
+pinned to **1.54.0** (which pins agent-server/SDK **1.69.0**) for reproducibility.
+opencode **2.4.5** is installed, and the opencode ACP agent is launched via an
+explicit `acp_command` (`/usr/local/bin/opencode acp`), overriding OpenHands'
+default `npx opencode-ai@1.18.23` invocation — that npm shim is a *different*
+opencode and doesn't work with the installed binary.
 
 ## Quickstart
 
@@ -23,56 +35,56 @@ enters the sandbox. An egress allow-list bounds outbound traffic.
 # 1. Sign in to Docker Hub
 sbx login
 
-# 2. Store a key once (Anthropic default; also: openai, google) — never on the CLI
-echo "$ANTHROPIC_API_KEY" | sbx secret set anthropic
+# 2. Store keys once (only for the routes you use) — never on the CLI
+echo "$OPENCODE_API_KEY" | sbx secret set opencode
+echo "$OPENROUTER_API_KEY" | sbx secret set openrouter
+# optional: anthropic / openai / google
 
-# 3. Launch — forward port 8000, then open http://localhost:8000
-sbx run -p 8000 --kit docker.io/ajeetraina777/sbx-openhands-kits:latest openhands
-```
-
-Or from a local clone / git:
-
-```bash
+# 3. Launch from a local clone
+git clone https://github.com/gordon-git/docker-sbx-kit
+cd docker-sbx-kit
 sbx run -p 8000 --kit ./ openhands
-sbx run -p 8000 --kit "git+https://github.com/ajeetraina/sbx-kits-openhands.git" openhands
 ```
 
-The model defaults to `anthropic/claude-opus-4-8` and is pre-seeded into Canvas.
-Switch providers in **Settings > LLM**, or recreate with `LLM_MODEL` overridden
-and the matching `sbx secret set <anthropic|openai|google>`.
+Open http://localhost:8000.
 
-## What the kit does
+> **Port note:** `-p 8000` may land on a random host port. If http://localhost:8000
+> doesn't connect, publish the port explicitly (sandbox name from `sbx ls`):
+>
+> ```bash
+> sbx port publish <sandbox-name> 8000:8000
+> ```
+>
+> (`sbx ports … --publish` is deprecated; use `sbx port publish`.)
 
-1. Installs OpenHands **Agent Canvas** (`@openhands/agent-canvas`) and the
-   headless `openhands` runner (base image already ships Node.js 22 + uv).
-2. Boots Agent Canvas as the sandbox **entrypoint** on port 8000 and pre-seeds
-   the model into its settings (Canvas doesn't read `LLM_*` env vars).
-3. Declares Anthropic / OpenAI / Gemini credentials as **proxy-managed** — the
-   real key is injected on the wire and never stored in the sandbox.
+## Agents & models
 
-> **Port 8000 must be forwarded.** Launch with `sbx run -p 8000 …` so the UI is
-> reachable at http://localhost:8000.
+The launcher seeds agent profiles and LLM profiles at startup:
 
-Already launched without `-p 8000`? Forward it after the fact (the ingress on
-port 8000 binds to all interfaces, so no restart is needed). Use the sandbox
-name from `sbx ls`:
-
-```bash
-sbx ports openhands-sbx-kits-openhands --publish 8000:8000
-open http://localhost:8000
-```
-
-## Providers
-
-| Model (`LLM_MODEL`) | Provider | Key |
+| Agent profile | What it runs | Default model |
 |---|---|---|
-| `anthropic/claude-opus-4-8` (default) | Anthropic | `sbx secret set anthropic` |
-| `openai/gpt-4o` | OpenAI | `sbx secret set openai` |
-| `gemini/gemini-2.5-pro` | Gemini | `sbx secret set google` |
+| `openhands-local` | built-in OpenHands agent | `llama-local` LLM profile |
+| `opencode-acp` | opencode ACP (`/usr/local/bin/opencode acp`) | `llama-local/qwen4-local` |
+
+| LLM profile | Route | Key |
+|---|---|---|
+| `llama-local` (default, both agents) | `http://192.168.1.42:8080/v1` | placeholder (no key) |
+| `opencode-go` | `https://opencode.ai/inference/go/openai/v1` | `sbx secret set opencode` |
+| `openrouter` | `https://openrouter.ai/api/v1` | `sbx secret set openrouter` |
+| Anthropic / OpenAI / Gemini | as before | `sbx secret set <anthropic\|openai\|google>` |
+
+llama-local is the default for both agents. Override routes on create with
+`sbx run -e LLAMA_MODEL=…`, `OPENCODE_GO_MODEL=…`, `OPENROUTER_MODEL=…`,
+`OPENHANDS_LLM_PROFILE=…`, `ACP_MODEL=…`. The opencode Go catalog
+(`GET https://opencode.ai/inference/go/v1/models`, listing needs no auth)
+defaults to `subq-savant-1.4-free`.
+
+opencode reads a fixed provider config at `/usr/local/share/opencode.json`
+(via `OPENCODE_CONFIG`) with the same three providers and placeholder keys.
 
 ## Automation
 
-A headless runner is also installed for non-interactive use:
+A headless runner is also installed (`openhands`) for non-interactive use:
 
 ```bash
 openhands --headless --override-with-envs --exit-without-confirmation -t "…"

@@ -290,7 +290,11 @@ agentInstructions:
     # OpenHands Agent Canvas — Sandbox Context
 
     This sandbox runs OpenHands Agent Canvas (browser UI + agent-server) on port
-    8000. Forward with `sbx run -p 8000 …`. Open http://localhost:8000.
+    8000. Launch with `sbx run -p 8000 …`, then open http://localhost:8000.
+    Note: `-p 8000` may land on a random host port. If localhost:8000 doesn't
+    connect, publish explicitly (sandbox name from `sbx ls`):
+    `sbx port publish <sandbox-name> 8000:8000` (`sbx ports … --publish` is
+    deprecated).
 
     ## Two switchable agents
     The launcher seeds agent profiles at startup (selectable in the Canvas UI):
