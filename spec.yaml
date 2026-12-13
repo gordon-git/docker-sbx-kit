@@ -119,6 +119,10 @@ environment:
     OPENCODE_CONFIG: "/usr/local/share/opencode.json"
     OPENCODE_DISABLE_AUTOUPDATE: "1"
     PORT: "8000"
+    # Bind the ingress on all interfaces so the sbx port-forward reaches it
+    # (agent-canvas defaults to a loopback-only bind, which external forwards
+    # cannot reach).
+    OH_BIND_HOST: "0.0.0.0"
     OPENHANDS_SUPPRESS_BANNER: "1"
     # Encrypts Canvas' local settings; the key it protects is only ever a placeholder.
     OH_SECRET_KEY: "sbx-openhands-dev"
@@ -240,7 +244,9 @@ setup:
         #!/usr/bin/env bash
         set -euo pipefail
         PORT="${PORT:-8000}"; BASE="http://localhost:${PORT}"
-        agent-canvas --port "$PORT" & SRV=$!
+        # --allow-lan-session-key: with the 0.0.0.0 bind (OH_BIND_HOST), this
+        # injects the session key into the frontend HTML so the UI works.
+        agent-canvas --port "$PORT" --allow-lan-session-key & SRV=$!
         trap 'kill "$SRV" 2>/dev/null || true' INT TERM EXIT
         for _ in $(seq 1 60); do
           [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$BASE/health" 2>/dev/null)" = "200" ] && break
