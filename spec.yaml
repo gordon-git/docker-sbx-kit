@@ -4,7 +4,9 @@ name: openhands
 displayName: OpenHands Agent Canvas
 description: |
   OpenHands Agent Canvas — the browser UI + agent-server — running as a
-  self-contained Docker sandbox. Multi-provider via LiteLLM (Anthropic / OpenAI /
+  self-contained Docker sandbox. Two switchable agents (built-in OpenHands and an
+  opencode ACP agent) across multiple model routes (local llama-server via
+  host.docker.internal, opencode Go, OpenRouter, plus Anthropic / OpenAI /
   Gemini); API keys stay proxy-managed and never enter the sandbox. Forward port
   8000 and open http://localhost:8000.
 sourceURL: https://github.com/ajeetraina/sbx-kits-openhands
@@ -51,14 +53,38 @@ credentials:
         - domain: generativelanguage.googleapis.com
           header: x-goog-api-key
           format: "%s"
+  # opencode Go inference (https://opencode.ai/inference/go/openai/v1) — also
+  # covers the opencode installer downloads from opencode.ai.
+  - service: opencode
+    apiKey:
+      name: OPENCODE_API_KEY
+      proxyManaged: true
+      inject:
+        - domain: opencode.ai
+          scheme: bearer
+  - service: openrouter
+    apiKey:
+      name: OPENROUTER_API_KEY
+      proxyManaged: true
+      inject:
+        - domain: openrouter.ai
+          scheme: bearer
 
 permissions:
   network:
     allow:
+      # Local llama-server on the LAN — no credential (placeholder key only),
+      # but its traffic still goes through the proxy, so it needs an egress
+      # entry. If `sbx kit validate` rejects a bare IP, use 192.168.1.42/32.
+      - 192.168.1.42
       # LLM providers — must be listed here too (deny-all baseline), not just in credentials
       - api.anthropic.com
       - api.openai.com
       - generativelanguage.googleapis.com
+      # opencode Go inference + opencode installer (version API / CLI package)
+      - opencode.ai
+      # OpenRouter model route
+      - openrouter.ai
       # Agent Canvas + agent-server (npm package, install/runtime artifacts)
       - registry.npmjs.org
       - docker.openhands.dev
@@ -79,23 +105,37 @@ permissions:
 
 environment:
   variables:
-    # Default model; switch providers in the Canvas UI or override on create.
-    LLM_MODEL: "anthropic/claude-opus-4-8"
+    # Default model — llama-local everywhere: the legacy settings seed (used
+    # when no agent profile is active) and the OpenHands agent profile route.
+    # Override on create (`sbx run -e …`).
+    LLM_MODEL: "openai/qwen4-local"
+    LLAMA_MODEL: "openai/qwen4-local"
+    OPENCODE_GO_MODEL: "openai/subq-savant-1.4-free"
+    OPENROUTER_MODEL: "openrouter/anthropic/claude-sonnet-4-5"
+    OPENHANDS_LLM_PROFILE: "llama-local"
+    ACP_MODEL: "llama-local/qwen4-local"
+    # Fixed, user-independent opencode config (llama-local / opencode Go /
+    # OpenRouter providers with placeholder keys).
+    OPENCODE_CONFIG: "/usr/local/share/opencode.json"
+    OPENCODE_DISABLE_AUTOUPDATE: "1"
     PORT: "8000"
     OPENHANDS_SUPPRESS_BANNER: "1"
     # Encrypts Canvas' local settings; the key it protects is only ever a placeholder.
     OH_SECRET_KEY: "sbx-openhands-dev"
     # Only localhost bypasses the proxy (Canvas talks to its own backend locally).
     # HTTP_PROXY/HTTPS_PROXY are deliberately NOT cleared — that is how key
-    # injection and egress control work.
+    # injection and egress control work. llama traffic goes through the proxy
+    # too (192.168.1.42 is in the egress allow-list; its key is a placeholder).
     NO_PROXY: "localhost,127.0.0.1,host.docker.internal"
     no_proxy: "localhost,127.0.0.1,host.docker.internal"
 
 setup:
   install:
-    - command: 'i=0; while [ $i -lt 3 ]; do i=$((i+1)); npm install -g --prefix /usr/local @openhands/agent-canvas --no-audit --no-fund --maxsockets 3 --fetch-retries 5 --fetch-retry-maxtimeout 120000 && exit 0; echo "npm attempt $i failed; retrying in 5s" >&2; sleep 5; done; echo "npm install failed after $i attempts" >&2; exit 1'
+    # Pinned for reproducibility: 1.54.0 bundles agent-server/SDK/tools/workspace
+    # 1.69.0 (config/defaults.json) — the kit's verified SDK line.
+    - command: 'i=0; while [ $i -lt 3 ]; do i=$((i+1)); npm install -g --prefix /usr/local @openhands/agent-canvas@1.54.0 --no-audit --no-fund --maxsockets 3 --fetch-retries 5 --fetch-retry-maxtimeout 120000 && exit 0; echo "npm attempt $i failed; retrying in 5s" >&2; sleep 5; done; echo "npm install failed after $i attempts" >&2; exit 1'
       user: "0"
-      description: "Install OpenHands Agent Canvas (bin: agent-canvas) into /usr/local/bin; retries for the apply-time proxy"
+      description: "Install OpenHands Agent Canvas 1.54.0 (bin: agent-canvas; pins agent-server/SDK 1.69.0) into /usr/local/bin; retries for the apply-time proxy"
     - command: |
         cat > /usr/local/bin/uvx <<'EOF'
         #!/bin/sh
@@ -107,6 +147,94 @@ setup:
     - command: "uv tool install openhands"
       user: "1000"
       description: "Install the headless OpenHands runner (for automation / verification)"
+    # Pinned for reproducibility (matches the verified host setup); the binary
+    # is copied to /usr/local/bin so ANY user running the ACP agent can launch
+    # it, regardless of which $HOME agent-server uses.
+    - command: 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.4.5 && cp "$HOME/.opencode/bin/opencode" /usr/local/bin/opencode && chmod 0755 /usr/local/bin/opencode'
+      user: "0"
+      description: "Install opencode 2.4.5 (into /root/.opencode/bin) and copy it to /usr/local/bin/opencode; downloads from opencode.ai + registry.npmjs.org (both allowed)"
+    - command: |
+        mkdir -p /usr/local/share
+        cat > /usr/local/share/opencode.json <<'EOF'
+        {
+          "$schema": "https://opencode.ai/config.json",
+          "model": "llama-local/qwen4-local",
+          "providers": {
+            "llama-local": {
+              "name": "Local Llama (Qwen4-35B-A3B)",
+              "package": "@opencode/ai/providers/openai-compatible",
+              "settings": {
+                "baseURL": "http://192.168.1.42:8080/v1",
+                "apiKey": "sbx-proxy-managed",
+                "timeout": false
+              },
+              "models": {
+                "qwen4-local": {
+                  "modelID": "qwen4-local",
+                  "name": "Qwen4 35B A3B (local)",
+                  "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+                  "limit": { "context": 262144, "output": 16384 }
+                }
+              }
+            },
+            "opencode-go": {
+              "name": "opencode Go",
+              "package": "@opencode/ai/providers/openai-compatible",
+              "settings": {
+                "baseURL": "https://opencode.ai/inference/go/openai/v1",
+                "apiKey": "sbx-proxy-managed",
+                "timeout": false
+              },
+              "models": {
+                "subq-savant-1.4-free": {
+                  "modelID": "subq-savant-1.4-free",
+                  "name": "SubQ Savant 1.4 Free (opencode Go)",
+                  "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
+                  "limit": { "context": 4194304, "output": 4194304 }
+                },
+                "gpt-5.6-luna": {
+                  "modelID": "gpt-5.6-luna",
+                  "name": "GPT-5.6 Luna (opencode Go)",
+                  "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
+                  "limit": { "context": 1050000, "output": 128000 }
+                },
+                "gpt-6-luna": {
+                  "modelID": "gpt-6-luna",
+                  "name": "GPT-6 Luna (opencode Go)",
+                  "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
+                  "limit": { "context": 1050000, "output": 128000 }
+                },
+                "deepseek-v4-pro": {
+                  "modelID": "deepseek-v4-pro",
+                  "name": "DeepSeek V4 Pro (opencode Go)",
+                  "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+                  "limit": { "context": 1000000, "output": 384000 }
+                }
+              }
+            },
+            "openrouter": {
+              "name": "OpenRouter",
+              "package": "@opencode/ai/providers/openai-compatible",
+              "settings": {
+                "baseURL": "https://openrouter.ai/api/v1",
+                "apiKey": "sbx-proxy-managed",
+                "timeout": false
+              },
+              "models": {
+                "claude-sonnet-4-5": {
+                  "modelID": "anthropic/claude-sonnet-4-5",
+                  "name": "Claude Sonnet 4.5 (OpenRouter)",
+                  "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
+                  "limit": { "context": 200000, "output": 64000 }
+                }
+              }
+            }
+          }
+        }
+        EOF
+        chmod 0644 /usr/local/share/opencode.json
+      user: "0"
+      description: "Write opencode provider config (llama-local via host.docker.internal, opencode Go, OpenRouter — placeholder keys only) to a fixed path; OPENCODE_CONFIG points every user at it"
     - command: |
         cat > /usr/local/bin/openhands-canvas-launch <<'EOF'
         #!/usr/bin/env bash
@@ -119,8 +247,28 @@ setup:
           sleep 2
         done
         KEY="$(cat "$HOME/.openhands/agent-canvas/api-key.txt" 2>/dev/null | tr -d '\r\n' || true)"
-        curl -s -X PATCH "$BASE/api/settings" -H "X-Session-API-Key: $KEY" \
-          -H 'Content-Type: application/json' \
+        H="X-Session-API-Key: $KEY"
+        # Seed LLM profiles (one per model route). api_key is a placeholder; the
+        # sbx proxy swaps the real key onto the wire for opencode.ai / openrouter.ai.
+        seed_llm_profile() {
+          curl -s -X POST "$BASE/api/profiles/$1" -H "$H" -H 'Content-Type: application/json' \
+            -d "{\"llm\":{\"model\":\"$2\",\"api_key\":\"sbx-proxy-managed\",\"base_url\":\"$3\"},\"include_secrets\":true}" \
+            >/dev/null 2>&1 || echo "note: could not seed LLM profile '$1'" >&2
+        }
+        seed_llm_profile "llama-local" "${LLAMA_MODEL:-openai/qwen4-local}" "http://192.168.1.42:8080/v1"
+        seed_llm_profile "opencode-go" "${OPENCODE_GO_MODEL:-openai/subq-savant-1.4-free}" "https://opencode.ai/inference/go/openai/v1"
+        seed_llm_profile "openrouter" "${OPENROUTER_MODEL:-openrouter/anthropic/claude-sonnet-4-5}" "https://openrouter.ai/api/v1"
+        # Seed agent profiles: built-in OpenHands (references an LLM profile) and
+        # the opencode ACP agent. acp_command overrides OpenHands' broken default
+        # npx opencode-ai invocation with the installed binary + 'acp' subcommand.
+        curl -s -X POST "$BASE/api/agent-profiles/openhands-local" -H "$H" -H 'Content-Type: application/json' \
+          -d "{\"agent_kind\":\"openhands\",\"llm_profile_ref\":\"${OPENHANDS_LLM_PROFILE:-llama-local}\"}" \
+          >/dev/null 2>&1 || echo "note: could not seed the OpenHands agent profile" >&2
+        curl -s -X POST "$BASE/api/agent-profiles/opencode-acp" -H "$H" -H 'Content-Type: application/json' \
+          -d "{\"agent_kind\":\"acp\",\"acp_server\":\"custom\",\"acp_command\":\"/usr/local/bin/opencode\",\"acp_args\":[\"acp\"],\"acp_model\":\"${ACP_MODEL:-}\"}" \
+          >/dev/null 2>&1 || echo "note: could not seed the opencode ACP profile" >&2
+        # Legacy default-settings seed (governs conversations when no profile is active).
+        curl -s -X PATCH "$BASE/api/settings" -H "$H" -H 'Content-Type: application/json' \
           -d "{\"agent_settings_diff\":{\"llm\":{\"model\":\"${LLM_MODEL}\",\"api_key\":\"sbx-proxy-managed\"}}}" \
           >/dev/null 2>&1 || echo "note: set the model in Settings > LLM if the UI is not preconfigured" >&2
         echo "Agent Canvas is running at ${BASE} (forward with 'sbx run -p ${PORT} …')"
@@ -128,7 +276,7 @@ setup:
         EOF
         chmod +x /usr/local/bin/openhands-canvas-launch
       user: "0"
-      description: "Install the Canvas launcher: starts agent-canvas on $PORT and seeds the model"
+      description: "Install the Canvas launcher: starts agent-canvas on $PORT, seeds LLM profiles (llama-local / opencode-go / openrouter) and agent profiles (openhands-local + opencode-acp with the explicit acp_command), and seeds the default settings"
 
 agentInstructions:
   filename: AGENTS.md
@@ -136,14 +284,38 @@ agentInstructions:
     # OpenHands Agent Canvas — Sandbox Context
 
     This sandbox runs OpenHands Agent Canvas (browser UI + agent-server) on port
-    8000. Open http://localhost:8000 (forward with `sbx run -p 8000 …`). The model
-    is pre-seeded from `LLM_MODEL` (default `anthropic/claude-opus-4-8`).
+    8000. Forward with `sbx run -p 8000 …`. Open http://localhost:8000.
 
-    ## Switching providers
-    Change the model in **Settings > LLM**, or recreate the sandbox with
-    `LLM_MODEL` overridden and the matching key stored via
-    `sbx secret set <anthropic|openai|google>`. Keys are proxy-injected on the
-    wire and never stored in the sandbox.
+    ## Two switchable agents
+    The launcher seeds agent profiles at startup (selectable in the Canvas UI):
+    - **openhands-local** — the built-in OpenHands agent, routed through the
+      `llama-local` LLM profile (override with `OPENHANDS_LLM_PROFILE`).
+    - **opencode-acp** — an opencode ACP agent launched as
+      `/usr/local/bin/opencode acp`. This explicitly overrides OpenHands' broken
+      default `npx opencode-ai@1.18.23` invocation (that npm shim is a different
+      opencode than the installed v2.4.5). Model from `ACP_MODEL`.
+
+    ## Model routes (seeded LLM profiles)
+    - `llama-local` — the llama-server at `http://192.168.1.42:8080/v1`
+      (`LLAMA_MODEL`, default `openai/qwen4-local` — match the id from that
+      host's `/v1/models` if it differs). Placeholder key only; traffic still
+      goes through the proxy (192.168.1.42 is in the egress allow-list).
+    - `opencode-go` — `https://opencode.ai/inference/go/openai/v1`
+      (`OPENCODE_GO_MODEL`, default `openai/subq-savant-1.4-free`); key `OPENCODE_API_KEY`
+      is proxy-injected (`sbx secret set opencode`). The full model catalog
+      (verified; listing needs no auth): `GET https://opencode.ai/inference/go/v1/models`
+      — e.g. gpt-6-luna, deepseek-v4-pro, glm-5.4, qwen4-max, kimi-k3.
+    - `openrouter` — `https://openrouter.ai/api/v1` (`OPENROUTER_MODEL`);
+      key `OPENROUTER_API_KEY` is proxy-injected (`sbx secret set openrouter`).
+    - Anthropic / OpenAI / Gemini credentials remain available as before.
+
+    opencode itself reads `/usr/local/share/opencode.json` (via `OPENCODE_CONFIG`)
+    with the same three providers and placeholder keys.
+
+    ## Secrets
+    API keys never enter the sandbox: store them with `sbx secret set <service>`
+    and the sbx proxy swaps them onto the wire. Agents only see placeholders
+    (`sbx-proxy-managed`).
 
     ## Automation
     A headless runner is also installed (`openhands`) for non-interactive use:
