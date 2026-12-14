@@ -41,22 +41,27 @@ echo "$OPENCODE_API_KEY" | sbx secret set opencode
 echo "$OPENROUTER_API_KEY" | sbx secret set openrouter
 # optional: anthropic / openai / google
 
-# 3. Launch from a local clone
+# 3. Launch from a local clone (--publish pins host 8000 → sandbox 8000)
 git clone https://github.com/gordon-git/docker-sbx-kit
 cd docker-sbx-kit
-sbx run -p 8000 --kit ./ openhands
+sbx run --publish 8000:8000 --kit ./ openhands
 ```
 
 Open http://localhost:8000.
 
-> **Port note:** `-p 8000` may land on a random host port. If http://localhost:8000
-> doesn't connect, publish the port explicitly (sandbox name from `sbx ls`):
+> **Port note:** `--publish 8000:8000` pins host port 8000 to sandbox port 8000 at
+> create (the mapping reads `HOST:SANDBOX`), so http://localhost:8000 works right
+> away and the mapping persists across stops/restarts of that sandbox. `--publish`
+> is ignored when `sbx run` re-attaches to an existing sandbox — for that, pin it
+> explicitly:
 >
 > ```bash
 > sbx port publish <sandbox-name> 8000:8000
 > ```
 >
-> (`sbx ports … --publish` is deprecated; use `sbx port publish`.)
+> (`sbx ports … --publish` is deprecated; use `sbx port publish`.) Recreating the
+> sandbox (`sbx rm` + `sbx run`) makes a new one, so keep `--publish 8000:8000` in
+> the run command.
 
 ## Agents & models
 

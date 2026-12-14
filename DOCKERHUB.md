@@ -17,9 +17,10 @@ agents (built-in OpenHands + opencode ACP) and multiple model routes.
 ```bash
 sbx login
 echo "$OPENCODE_API_KEY" | sbx secret set opencode
-sbx run -p 8000 --kit ./ openhands
+sbx run --publish 8000:8000 --kit ./ openhands
 # open http://localhost:8000
-# if it doesn't connect, publish the port (name from `sbx ls`):
+# --publish pins host 8000 -> sandbox 8000 at create; when re-attaching to an
+# existing sandbox, pin it instead (name from `sbx ls`):
 #   sbx port publish <sandbox-name> 8000:8000
 ```
 
