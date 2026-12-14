@@ -5,8 +5,8 @@ displayName: OpenHands Agent Canvas
 description: |
   OpenHands Agent Canvas — the browser UI + agent-server — running as a
   self-contained Docker sandbox. Two switchable agents (built-in OpenHands and an
-  opencode ACP agent) across multiple model routes (local llama-server via
-  host.docker.internal, opencode Go, OpenRouter, plus Anthropic / OpenAI /
+  opencode ACP agent) across multiple model routes (local llama-server on the
+  LAN, opencode Go via the ACP agent, OpenRouter, plus Anthropic / OpenAI /
   Gemini); API keys stay proxy-managed and never enter the sandbox. Forward port
   8000 and open http://localhost:8000.
 sourceURL: https://github.com/ajeetraina/sbx-kits-openhands
@@ -111,12 +111,11 @@ environment:
     LLM_MODEL: "openai/qwen4-local"
     LLAMA_MODEL: "openai/qwen4-local"
     LLAMA_BASE_URL: "http://192.168.1.42:8080/v1"
-    OPENCODE_GO_MODEL: "openai/subq-savant-1.4-free"
     OPENROUTER_MODEL: "openrouter/anthropic/claude-sonnet-4-5"
     OPENHANDS_LLM_PROFILE: "llama-local"
     ACP_MODEL: "llama-local/qwen4-local"
-    # Fixed, user-independent opencode config (llama-local / opencode Go /
-    # OpenRouter providers with placeholder keys).
+    # Fixed, user-independent opencode config (llama-local / OpenRouter providers
+    # with placeholder keys; opencode-go comes from opencode's native provider).
     OPENCODE_CONFIG: "/usr/local/share/opencode.json"
     OPENCODE_DISABLE_AUTOUPDATE: "1"
     PORT: "8000"
@@ -182,41 +181,6 @@ setup:
                 }
               }
             },
-            "opencode-go": {
-              "name": "opencode Go",
-              "package": "@opencode/ai/providers/openai-compatible",
-              "settings": {
-                "baseURL": "https://opencode.ai/inference/go/openai/v1",
-                "apiKey": "sbx-proxy-managed",
-                "timeout": false
-              },
-              "models": {
-                "subq-savant-1.4-free": {
-                  "modelID": "subq-savant-1.4-free",
-                  "name": "SubQ Savant 1.4 Free (opencode Go)",
-                  "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
-                  "limit": { "context": 4194304, "output": 4194304 }
-                },
-                "gpt-5.6-luna": {
-                  "modelID": "gpt-5.6-luna",
-                  "name": "GPT-5.6 Luna (opencode Go)",
-                  "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
-                  "limit": { "context": 1050000, "output": 128000 }
-                },
-                "gpt-6-luna": {
-                  "modelID": "gpt-6-luna",
-                  "name": "GPT-6 Luna (opencode Go)",
-                  "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
-                  "limit": { "context": 1050000, "output": 128000 }
-                },
-                "deepseek-v4-pro": {
-                  "modelID": "deepseek-v4-pro",
-                  "name": "DeepSeek V4 Pro (opencode Go)",
-                  "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-                  "limit": { "context": 1000000, "output": 384000 }
-                }
-              }
-            },
             "openrouter": {
               "name": "OpenRouter",
               "package": "@opencode/ai/providers/openai-compatible",
@@ -239,7 +203,7 @@ setup:
         EOF
         chmod 0644 /usr/local/share/opencode.json
       user: "0"
-      description: "Write opencode provider config (llama-local at the LAN llama-server, opencode Go, OpenRouter — placeholder keys only) to a fixed path; OPENCODE_CONFIG points every user at it"
+      description: "Write opencode provider config (llama-local at the LAN llama-server and OpenRouter — placeholder keys only) to a fixed path; OPENCODE_CONFIG points every user at it"
     - command: |
         cat > /usr/local/bin/openhands-canvas-launch <<'EOF'
         #!/usr/bin/env bash
@@ -257,19 +221,15 @@ setup:
         H="X-Session-API-Key: $KEY"
         # Seed LLM profiles (one per model route). api_key is a placeholder; the
         # sbx proxy swaps the real key onto the wire for opencode.ai / openrouter.ai.
-        # seed_llm_profile takes an optional 4th arg: an extra_headers JSON object.
+        # opencode-go is intentionally NOT seeded here: it is reachable only through
+        # the opencode ACP agent via opencode's native provider, which sends
+        # x-opencode-session and a coding-agent user-agent itself.
         seed_llm_profile() {
-          local extra=""
-          if [ -n "${4:-}" ]; then extra=",\"extra_headers\":${4}"; fi
           curl -s -X POST "$BASE/api/profiles/$1" -H "$H" -H 'Content-Type: application/json' \
-            -d "{\"llm\":{\"model\":\"$2\",\"api_key\":\"sbx-proxy-managed\",\"base_url\":\"$3\"${extra}},\"include_secrets\":true}" \
+            -d "{\"llm\":{\"model\":\"$2\",\"api_key\":\"sbx-proxy-managed\",\"base_url\":\"$3\"},\"include_secrets\":true}" \
             >/dev/null 2>&1 || echo "note: could not seed LLM profile '$1'" >&2
         }
-        # OpenCode Go requires a stable x-opencode-session header; the SDK forwards
-        # extra_headers to LiteLLM. One stable id per sandbox run.
-        OCG_SESSION="ses_$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo sbx-openhands)"
         seed_llm_profile "llama-local" "${LLAMA_MODEL:-openai/qwen4-local}" "${LLAMA_BASE_URL:-http://192.168.1.42:8080/v1}"
-        seed_llm_profile "opencode-go" "${OPENCODE_GO_MODEL:-openai/subq-savant-1.4-free}" "https://opencode.ai/inference/go/openai/v1" "{\"x-opencode-session\":\"${OCG_SESSION}\"}"
         seed_llm_profile "openrouter" "${OPENROUTER_MODEL:-openrouter/anthropic/claude-sonnet-4-5}" "https://openrouter.ai/api/v1"
         # Seed agent profiles: built-in OpenHands (references an LLM profile) and
         # the opencode ACP agent. acp_command overrides OpenHands' broken default
@@ -312,24 +272,28 @@ agentInstructions:
       default `npx opencode-ai@1.18.23` invocation (that npm shim is a different
       opencode than the installed v2.4.5). Model from `ACP_MODEL`.
 
-    ## Model routes (seeded LLM profiles)
+    ## Model routes
+    Seeded LLM profiles (used by the OpenHands agent and the default settings):
     - `llama-local` — the llama-server at `http://192.168.1.42:8080/v1`
       (`LLAMA_MODEL`, default `openai/qwen4-local` — match the id from that
       host's `/v1/models` if it differs). Placeholder key only; traffic still
       goes through the proxy (192.168.1.42 is in the egress allow-list).
-    - `opencode-go` — `https://opencode.ai/inference/go/openai/v1`
-      (`OPENCODE_GO_MODEL`, default `openai/subq-savant-1.4-free`); key `OPENCODE_API_KEY`
-      is proxy-injected (`sbx secret set opencode`). OpenCode Go **requires** a
-      stable `x-opencode-session` header; the launcher seeds it into this profile's
-      `extra_headers` (the SDK forwards it to LiteLLM). The full model catalog
-      (verified; listing needs no auth): `GET https://opencode.ai/inference/go/v1/models`
-      — e.g. gpt-6-luna, deepseek-v4-pro, glm-5.4, qwen4-max, kimi-k3.
     - `openrouter` — `https://openrouter.ai/api/v1` (`OPENROUTER_MODEL`);
       key `OPENROUTER_API_KEY` is proxy-injected (`sbx secret set openrouter`).
     - Anthropic / OpenAI / Gemini credentials remain available as before.
 
+    **opencode-go is reachable only through the opencode ACP agent**, via
+    opencode's native `opencode-go` provider. opencode sends `x-opencode-session`
+    and a coding-agent user-agent itself and authenticates with `OPENCODE_API_KEY`
+    (proxy-injected, `sbx secret set opencode`), so no extra_headers hack is
+    needed. Pick an `opencode-go/<model>` in the ACP agent's model menu; the
+    catalog (listing needs no auth) is `GET https://opencode.ai/inference/go/v1/models`
+    — e.g. subq-savant-1.4-free, gpt-6-luna, deepseek-v4-pro, glm-5.4, qwen4-max,
+    kimi-k3.
+
     opencode itself reads `/usr/local/share/opencode.json` (via `OPENCODE_CONFIG`)
-    with the same three providers and placeholder keys.
+    with the llama-local and OpenRouter providers (placeholder keys); opencode-go
+    comes from opencode's native provider, not from this file.
 
     ## Secrets
     API keys never enter the sandbox: store them with `sbx secret set <service>`
