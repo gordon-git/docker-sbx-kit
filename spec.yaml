@@ -256,13 +256,19 @@ setup:
         H="X-Session-API-Key: $KEY"
         # Seed LLM profiles (one per model route). api_key is a placeholder; the
         # sbx proxy swaps the real key onto the wire for opencode.ai / openrouter.ai.
+        # seed_llm_profile takes an optional 4th arg: an extra_headers JSON object.
         seed_llm_profile() {
+          local extra=""
+          if [ -n "${4:-}" ]; then extra=",\"extra_headers\":${4}"; fi
           curl -s -X POST "$BASE/api/profiles/$1" -H "$H" -H 'Content-Type: application/json' \
-            -d "{\"llm\":{\"model\":\"$2\",\"api_key\":\"sbx-proxy-managed\",\"base_url\":\"$3\"},\"include_secrets\":true}" \
+            -d "{\"llm\":{\"model\":\"$2\",\"api_key\":\"sbx-proxy-managed\",\"base_url\":\"$3\"${extra}},\"include_secrets\":true}" \
             >/dev/null 2>&1 || echo "note: could not seed LLM profile '$1'" >&2
         }
+        # OpenCode Go requires a stable x-opencode-session header; the SDK forwards
+        # extra_headers to LiteLLM. One stable id per sandbox run.
+        OCG_SESSION="ses_$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo sbx-openhands)"
         seed_llm_profile "llama-local" "${LLAMA_MODEL:-openai/qwen4-local}" "http://192.168.1.42:8080/v1"
-        seed_llm_profile "opencode-go" "${OPENCODE_GO_MODEL:-openai/subq-savant-1.4-free}" "https://opencode.ai/inference/go/openai/v1"
+        seed_llm_profile "opencode-go" "${OPENCODE_GO_MODEL:-openai/subq-savant-1.4-free}" "https://opencode.ai/inference/go/openai/v1" "{\"x-opencode-session\":\"${OCG_SESSION}\"}"
         seed_llm_profile "openrouter" "${OPENROUTER_MODEL:-openrouter/anthropic/claude-sonnet-4-5}" "https://openrouter.ai/api/v1"
         # Seed agent profiles: built-in OpenHands (references an LLM profile) and
         # the opencode ACP agent. acp_command overrides OpenHands' broken default
@@ -312,7 +318,9 @@ agentInstructions:
       goes through the proxy (192.168.1.42 is in the egress allow-list).
     - `opencode-go` — `https://opencode.ai/inference/go/openai/v1`
       (`OPENCODE_GO_MODEL`, default `openai/subq-savant-1.4-free`); key `OPENCODE_API_KEY`
-      is proxy-injected (`sbx secret set opencode`). The full model catalog
+      is proxy-injected (`sbx secret set opencode`). OpenCode Go **requires** a
+      stable `x-opencode-session` header; the launcher seeds it into this profile's
+      `extra_headers` (the SDK forwards it to LiteLLM). The full model catalog
       (verified; listing needs no auth): `GET https://opencode.ai/inference/go/v1/models`
       — e.g. gpt-6-luna, deepseek-v4-pro, glm-5.4, qwen4-max, kimi-k3.
     - `openrouter` — `https://openrouter.ai/api/v1` (`OPENROUTER_MODEL`);
