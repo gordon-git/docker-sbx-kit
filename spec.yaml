@@ -110,6 +110,7 @@ environment:
     # Override on create (`sbx run -e …`).
     LLM_MODEL: "openai/qwen4-local"
     LLAMA_MODEL: "openai/qwen4-local"
+    LLAMA_BASE_URL: "http://192.168.1.42:8080/v1"
     OPENCODE_GO_MODEL: "openai/subq-savant-1.4-free"
     OPENROUTER_MODEL: "openrouter/anthropic/claude-sonnet-4-5"
     OPENHANDS_LLM_PROFILE: "llama-local"
@@ -238,7 +239,7 @@ setup:
         EOF
         chmod 0644 /usr/local/share/opencode.json
       user: "0"
-      description: "Write opencode provider config (llama-local via host.docker.internal, opencode Go, OpenRouter — placeholder keys only) to a fixed path; OPENCODE_CONFIG points every user at it"
+      description: "Write opencode provider config (llama-local at the LAN llama-server, opencode Go, OpenRouter — placeholder keys only) to a fixed path; OPENCODE_CONFIG points every user at it"
     - command: |
         cat > /usr/local/bin/openhands-canvas-launch <<'EOF'
         #!/usr/bin/env bash
@@ -267,7 +268,7 @@ setup:
         # OpenCode Go requires a stable x-opencode-session header; the SDK forwards
         # extra_headers to LiteLLM. One stable id per sandbox run.
         OCG_SESSION="ses_$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo sbx-openhands)"
-        seed_llm_profile "llama-local" "${LLAMA_MODEL:-openai/qwen4-local}" "http://192.168.1.42:8080/v1"
+        seed_llm_profile "llama-local" "${LLAMA_MODEL:-openai/qwen4-local}" "${LLAMA_BASE_URL:-http://192.168.1.42:8080/v1}"
         seed_llm_profile "opencode-go" "${OPENCODE_GO_MODEL:-openai/subq-savant-1.4-free}" "https://opencode.ai/inference/go/openai/v1" "{\"x-opencode-session\":\"${OCG_SESSION}\"}"
         seed_llm_profile "openrouter" "${OPENROUTER_MODEL:-openrouter/anthropic/claude-sonnet-4-5}" "https://openrouter.ai/api/v1"
         # Seed agent profiles: built-in OpenHands (references an LLM profile) and
@@ -281,7 +282,7 @@ setup:
           >/dev/null 2>&1 || echo "note: could not seed the opencode ACP profile" >&2
         # Legacy default-settings seed (governs conversations when no profile is active).
         curl -s -X PATCH "$BASE/api/settings" -H "$H" -H 'Content-Type: application/json' \
-          -d "{\"agent_settings_diff\":{\"llm\":{\"model\":\"${LLM_MODEL}\",\"api_key\":\"sbx-proxy-managed\"}}}" \
+          -d "{\"agent_settings_diff\":{\"llm\":{\"model\":\"${LLM_MODEL}\",\"api_key\":\"sbx-proxy-managed\",\"base_url\":\"${LLAMA_BASE_URL:-http://192.168.1.42:8080/v1}\"}}" \
           >/dev/null 2>&1 || echo "note: set the model in Settings > LLM if the UI is not preconfigured" >&2
         echo "Agent Canvas is running at ${BASE} (forward with 'sbx run -p ${PORT} …')"
         wait "$SRV"
