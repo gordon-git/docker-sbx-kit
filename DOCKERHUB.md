@@ -8,7 +8,7 @@ agents (built-in OpenHands + opencode ACP) and multiple model routes.
 | Route | Default model | Key |
 |---|---|---|
 | `llama-local` (default, both agents) | `openai/qwen4-local` @ `http://192.168.1.42:8080/v1` | placeholder (no key) |
-| `opencode-go` | `openai/subq-savant-1.4-free` | `sbx secret set opencode` |
+| `opencode-go` (ACP agent only, native provider) | Go catalog (subq-savant-1.4-free, …) | `sbx secret set opencode` |
 | `openrouter` | `openrouter/anthropic/claude-sonnet-4-5` | `sbx secret set openrouter` |
 | Anthropic / OpenAI / Gemini | as before | `sbx secret set <anthropic\|openai\|google>` |
 

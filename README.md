@@ -10,8 +10,9 @@ there's no base-agent coupling and no credential collision. One spec supports
 
 - **OpenHands agent** (built-in) and an **opencode ACP agent** (opencode 2.4.5),
   selectable as agent profiles in the Canvas UI.
-- Model routes: local **llama-server** (default for both agents), **opencode Go**,
-  **OpenRouter**, plus Anthropic / OpenAI / Gemini.
+- Model routes: local **llama-server** (default for both agents), **OpenRouter**,
+  plus Anthropic / OpenAI / Gemini. **opencode Go** runs through the opencode ACP
+  agent via opencode's native provider.
 
 Your API key stays **proxy-managed** — the sbx proxy injects the real key on the
 wire (`Bearer` for opencode.ai / openrouter.ai, `x-api-key` for Anthropic,
@@ -69,18 +70,24 @@ The launcher seeds agent profiles and LLM profiles at startup:
 | LLM profile | Route | Key |
 |---|---|---|
 | `llama-local` (default, both agents) | `http://192.168.1.42:8080/v1` | placeholder (no key) |
-| `opencode-go` | `https://opencode.ai/inference/go/openai/v1` | `sbx secret set opencode` |
 | `openrouter` | `https://openrouter.ai/api/v1` | `sbx secret set openrouter` |
 | Anthropic / OpenAI / Gemini | as before | `sbx secret set <anthropic\|openai\|google>` |
 
+**opencode Go** is reached only through the **opencode ACP agent**, via opencode's
+native `opencode-go` provider — it sends `x-opencode-session` and a coding-agent
+user-agent itself and authenticates with `OPENCODE_API_KEY` (`sbx secret set
+opencode`). Pick an `opencode-go/<model>` in the ACP agent's model menu; the
+catalog (`GET https://opencode.ai/inference/go/v1/models`, listing needs no auth)
+includes subq-savant-1.4-free, gpt-6-luna, deepseek-v4-pro, glm-5.4, qwen4-max,
+kimi-k3.
+
 llama-local is the default for both agents. Override routes on create with
-`sbx run -e LLAMA_MODEL=…`, `OPENCODE_GO_MODEL=…`, `OPENROUTER_MODEL=…`,
-`OPENHANDS_LLM_PROFILE=…`, `ACP_MODEL=…`. The opencode Go catalog
-(`GET https://opencode.ai/inference/go/v1/models`, listing needs no auth)
-defaults to `subq-savant-1.4-free`.
+`sbx run -e LLAMA_MODEL=…`, `OPENROUTER_MODEL=…`, `OPENHANDS_LLM_PROFILE=…`,
+`ACP_MODEL=…`.
 
 opencode reads a fixed provider config at `/usr/local/share/opencode.json`
-(via `OPENCODE_CONFIG`) with the same three providers and placeholder keys.
+(via `OPENCODE_CONFIG`) with the llama-local and OpenRouter providers
+(placeholder keys); opencode-go comes from opencode's native provider.
 
 ## Automation
 
